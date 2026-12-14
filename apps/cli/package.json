@@ -1,0 +1,19 @@
+{
+  "name": "@dropimg/cli",
+  "version": "0.1.0",
+  "description": "Upload and download DropImg images from the command line",
+  "type": "module",
+  "bin": {
+    "dropimg": "./dropimg.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "dropimg.js"
+  ],
+  "scripts": {
+    "test": "node --test dropimg.test.js"
+  },
+  "license": "MIT"
+}

@@ -103,7 +103,20 @@ External AI agents authenticate via standard OAuth 2.0 discovery and authorizati
 
 ## 4. Development & Testing Commands
 
+### Sharing images between agents with the CLI
+
+Install the `@dropimg/cli` tarball in environments with Node.js 22+. From this repository, build it with `npm pack --workspace=@dropimg/cli` and install it with `npm install -g ./dropimg-cli-0.1.0.tgz`.
+
+Inject a personal key as `DROPIMG_API_KEY` in each uploading agent's environment. Run `dropimg upload ./image.png` or `dropimg upload https://example.com/image.png --json` and pass the resulting image URL to the receiving agent. It can run `dropimg download "$IMAGE_URL" -o ./image.png` without a key. An image ID or DropImg preview URL also works, with `--variant thumbnail` available for smaller downloads.
+
+Use `DROPIMG_BASE_URL` for a self-hosted instance. See the [CLI guide](README.md#cli-for-sharing-images-between-agents) for key setup and limits.
+
+### Repository commands
+
 ```bash
+# Run CLI tests
+npm test --workspace=@dropimg/cli
+
 # Run unit & integration test suite (23 tests covering MCP tools, direct container upload, OAuth discovery, image/video processing)
 npm test --workspace=@dropimg/api
 

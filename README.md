@@ -12,7 +12,7 @@
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D%2024-brightgreen.svg)](https://nodejs.org/)
 [![Docker](https://img.shields.io/badge/Docker-ready-blue.svg)](https://www.docker.com/)
 
-[Quick Start](#quick-start) • [Features](#features) • [Roadmap](ROADMAP.md) • [Architecture](#architecture) • [Development](#development) • [Contributing](#contributing)
+[Quick Start](#quick-start) • [CLI](#cli-for-sharing-images-between-agents) • [Features](#features) • [Roadmap](ROADMAP.md) • [Architecture](#architecture) • [Development](#development) • [Contributing](#contributing)
 
 </div>
 
@@ -88,6 +88,36 @@ To update DropImg to the latest version while preserving your data:
 *Note: Database migrations are applied automatically by the API service on startup. Your existing S3 credentials and database will be preserved.*
 
 ---
+
+## CLI for sharing images between agents
+
+The `dropimg` command works in any agent environment with Node.js 22+ and network access to DropImg. Build the package from the repository root, then install the resulting tarball in each agent environment.
+
+```bash
+npm pack --workspace=@dropimg/cli
+npm install -g ./dropimg-cli-0.1.0.tgz
+```
+
+Create a separate personal API key for each uploading agent and inject it as the `DROPIMG_API_KEY` environment variable through that agent's secret configuration. Generate a key from **Admin → API Keys & Agent Access** or use the [API key endpoint](docs/mcp.md#generating-a-personal-api-key). Each key can be revoked independently.
+
+```bash
+# Agent A uploads a local image and shares the URL printed to stdout.
+dropimg upload ./diagram.png
+
+# Agent B saves that image in its own workspace using the shared URL.
+dropimg download "$IMAGE_URL" -o ./diagram.png
+```
+
+The uploader also accepts public image URLs. Use `--json` when you need the image ID, preview URL, or variant URLs in addition to the direct URL.
+
+```bash
+dropimg upload https://example.com/photo.jpg --alt "Project photo" --json
+dropimg download "$IMAGE_ID" --variant thumbnail -o ./thumb.webp
+```
+
+Images are uploaded to `https://img.buildwithmatija.com` by default. Set `DROPIMG_BASE_URL` to the origin of your DropImg instance for uploads and downloads by ID. PNG, JPEG, WebP, and GIF uploads default to a 20 MiB limit. Set `DROPIMG_MAX_UPLOAD_MB` to match a different server limit.
+
+Anyone with the image URL can download it without an API key. The download destination's parent directory must exist. If the destination file already exists, the command preserves it and reports an error.
 
 ## Features
 
