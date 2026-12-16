@@ -95,6 +95,13 @@ External AI agents authenticate via standard OAuth 2.0 discovery and authorizati
   - **`list_documents`**, **`delete_document`** (also reachable via `list_images({ mediaType: "document" })` and `delete_image`).
   - Code: `services/documents.ts`, `routes/documents.ts`, document branch in `routes/direct-upload.ts`.
 
+- **Upload batches** (group several files under one key):
+  - **`create_upload_batch`** `({ label?, files: [{ filename, altName? }], mode?, quality?, transcode? })` returns a `batchId` (`bat_...`), a batch page `/b/<id>` and one signed `curl` command per file; every upload is linked to the batch.
+  - **`get_upload_batch`** `({ batchId, includeImageData? })` returns every asset in the batch (accepts the id or the `/b/<id>` URL). **`list_upload_batches`** lists your batches.
+  - `upload_image`, `upload_video` and `request_upload_url` accept an optional `batchId`. PDFs cannot join a batch.
+  - HTTP: `POST /api/batches`, `GET /api/batches` (yours), `GET /api/batches/:id` (public by unguessable id, no delete tokens), `POST /api/batches/:id/items` (attach owned assets), and `batchId` form field on `POST /api/upload`. Web UI: select/drop several files to upload them as one batch.
+  - Code: `services/batches.ts`, `routes/batches.ts`, `images.batch_id` + `upload_batches` table (migration `0008`).
+
 ### Resources & Prompts
 - **Resource `dropimg://images/{id}`**: Direct JSON metadata, variant links, and dimensions.
 - **Prompt `embed_image`**: Generates pre-formatted Markdown and responsive HTML `<picture>` or `<video>` snippets with custom alt text.

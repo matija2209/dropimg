@@ -13,6 +13,7 @@ import {
 } from '../services/image-processing.js';
 import { processVideo, VideoProcessingError } from '../services/video-processing.js';
 import type { auth } from '../lib/auth.js';
+import { BatchError, resolveBatchForUpload } from '../services/batches.js';
 
 const upload = new Hono<{
   Variables: {
@@ -41,6 +42,20 @@ upload.post('/', async (c) => {
 
   if (!file) {
     return c.json({ error: 'No file uploaded' }, 400);
+  }
+
+  // Optional: group this upload with others under one batch key.
+  let batchId: string | null;
+  try {
+    batchId = await resolveBatchForUpload(body['batchId'], {
+      id: user?.id ?? null,
+      isAdmin: (user as { role?: string } | undefined)?.role === 'admin',
+    });
+  } catch (error) {
+    if (error instanceof BatchError) {
+      return c.json({ error: error.message }, error.statusCode);
+    }
+    throw error;
   }
 
   const fileExtMime = file.name ? mimeFromFileName(file.name) : undefined;
@@ -100,6 +115,7 @@ upload.post('/', async (c) => {
           isAnimated: false,
           deleteToken,
           userId: user?.id || null,
+          batchId,
           source: 'upload',
           createdAt: new Date(),
         }).run();
@@ -142,6 +158,7 @@ upload.post('/', async (c) => {
         isAnimated: false,
         deleteToken,
         userId: user?.id || null,
+        batchId,
         source: 'upload',
         createdAt: new Date(),
         variants: processed.variants.map((variant) => ({
@@ -222,6 +239,7 @@ upload.post('/', async (c) => {
         isAnimated: processed.isAnimated,
         deleteToken,
         userId: user?.id || null,
+        batchId,
         source: 'upload',
         createdAt: new Date(),
       }).run();
@@ -264,6 +282,7 @@ upload.post('/', async (c) => {
       isAnimated: processed.isAnimated,
       deleteToken,
       userId: user?.id || null,
+      batchId,
       source: 'upload',
       createdAt: new Date(),
       variants: processed.variants.map((variant) => ({

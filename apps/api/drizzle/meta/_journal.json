@@ -57,6 +57,13 @@
       "when": 1790300000000,
       "tag": "0007_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1790400000000,
+      "tag": "0008_upload_batches",
+      "breakpoints": true
     }
   ]
 }

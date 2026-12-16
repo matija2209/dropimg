@@ -28,6 +28,17 @@ import {
   type DocumentCaller,
 } from '../services/documents.js';
 import { processVideo, VideoProcessingError } from '../services/video-processing.js';
+import {
+  BatchError,
+  buildBatchUrls,
+  createBatch,
+  getBatchWithImages,
+  listBatchesForCaller,
+  MAX_BATCH_FILES,
+  resolveBatchForUpload,
+  serializeBatch,
+  type BatchCaller,
+} from '../services/batches.js';
 import type { ResolvedMcpIdentity } from '../lib/mcp-auth.js';
 
 export async function readBodyToBuffer(body: unknown): Promise<Buffer> {
@@ -85,6 +96,24 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
   const isAdmin = Boolean(context?.authInfo?.isAdmin || context?.isAdmin || callerUser?.role === 'admin');
 
   const documentCaller: DocumentCaller = { id: callerUser?.id ?? null, isAdmin };
+  const batchCaller: BatchCaller = { id: callerUser?.id ?? null, isAdmin };
+
+  const batchIdSchema = z
+    .string()
+    .optional()
+    .describe('Optional upload batch id (from create_upload_batch) to group this upload with others under one key.');
+
+  /** Resolves an optional batchId, or returns a tool error result. */
+  const resolveBatch = async (batchId: string | undefined): Promise<{ id: string | null } | { error: CallToolResult }> => {
+    try {
+      return { id: await resolveBatchForUpload(batchId, batchCaller) };
+    } catch (error) {
+      if (error instanceof BatchError) {
+        return { error: { isError: true, content: [{ type: 'text', text: error.message }] } };
+      }
+      throw error;
+    }
+  };
 
   const listDocumentsResult = async (limit: number, offset: number): Promise<CallToolResult> => {
     const rows = await listDocumentsForCaller(documentCaller, { limit, offset });
@@ -134,7 +163,9 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         'When a file exists in your local container, sandbox, or filesystem, call request_upload_url to generate a signed direct upload URL and upload it with curl instead of generating massive base64 text. ' +
         'PDF documents (request_upload_url with mediaType "document", or any .pdf filename) are PRIVATE by default and stored exactly as uploaded: they have no permanent public URL, never appear in public galleries, and are shared only through signed links that EXPIRE (default 7 days, up to 30). ' +
         'After uploading a PDF, call claim_upload_ticket to get its link; when a link has expired or you need a new one, call get_document with the document id (and optional expiresInHours). Use list_documents to find documents and delete_document (or delete_image) to remove one and its stored file. ' +
-        'Treat document links as secrets: share them only with the people who should read the document.',
+        'Treat document links as secrets: share them only with the people who should read the document. ' +
+        'To upload SEVERAL files that belong together, call create_upload_batch once with the list of files: it returns one batch id and one curl command per file, and every upload is linked to that batch. ' +
+        'When a user says they uploaded a group of images (or gives you a batch id or a /b/<id> link), call get_upload_batch to get every asset in it; list_upload_batches shows recent batches.',
     }
   );
 
@@ -173,10 +204,13 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
           .max(100)
           .optional()
           .describe('Optional compression quality from 1 to 100.'),
+        batchId: batchIdSchema,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ imageData, imageUrl, altName, mode, quality }): Promise<CallToolResult> => {
+    async ({ imageData, imageUrl, altName, mode, quality, batchId }): Promise<CallToolResult> => {
+      const batch = await resolveBatch(batchId);
+      if ('error' in batch) return batch.error;
       if (!imageData && !imageUrl) {
         return {
           isError: true,
@@ -301,6 +335,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
             isAnimated: processed.isAnimated,
             deleteToken,
             userId: callerUser?.id || null,
+            batchId: batch.id,
             source: callerUser ? 'mcp-user' : 'mcp',
             createdAt: new Date(),
           }).run();
@@ -375,7 +410,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
               text: `Image successfully uploaded and hosted on DropImg!\n\n- **ID**: \`${id}\`\n- **Direct URL**: ${rawUrl}\n- **Page View**: ${pageUrl}\n- **Markdown**: \`${markdown}\`\n- **Dimensions**: ${processed.original.width}x${processed.original.height} (${processed.original.mimeType})\n- **Delete Token**: \`${deleteToken}\`${callerUser ? `\n- **Owner**: \`${callerUser.id}\` (Private Gallery)` : ''}`,
             },
           ],
-          structuredContent: resultPayload,
+          structuredContent: { ...resultPayload, batchId: batch.id },
         };
       } catch (error) {
         const msg = error instanceof ImageProcessingError ? error.message : (error as Error).message;
@@ -417,10 +452,13 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
           .optional()
           .default(false)
           .describe('Optional transcode to web-optimized H.264 MP4 with faststart streaming.'),
+        batchId: batchIdSchema,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ videoData, videoUrl, filename, altName, transcode = false }): Promise<CallToolResult> => {
+    async ({ videoData, videoUrl, filename, altName, transcode = false, batchId }): Promise<CallToolResult> => {
+      const batch = await resolveBatch(batchId);
+      if ('error' in batch) return batch.error;
       if (!config.videoUploadsEnabled) {
         return {
           isError: true,
@@ -511,6 +549,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
             isAnimated: false,
             deleteToken,
             userId: callerUser?.id || null,
+            batchId: batch.id,
             source: 'mcp',
             createdAt: new Date(),
           }).run();
@@ -602,7 +641,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
                 `- **Delete Token**: \`${deleteToken}\`${callerUser ? `\n- **Owner**: \`${callerUser.id}\` (Private Gallery)` : ''}`,
             },
           ],
-          structuredContent: resultPayload,
+          structuredContent: { ...resultPayload, batchId: batch.id },
         };
       } catch (error) {
         const msg = error instanceof VideoProcessingError ? error.message : (error as Error).message;
@@ -873,10 +912,11 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
           .optional()
           .default(15)
           .describe('Ticket expiration duration in minutes (default 15).'),
+        batchId: batchIdSchema,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ filename, altName, mediaType, visibility, mode, quality, transcode = false, expiresInMinutes }): Promise<CallToolResult> => {
+    async ({ filename, altName, mediaType, visibility, mode, quality, transcode = false, expiresInMinutes, batchId }): Promise<CallToolResult> => {
       const userId = callerUser?.id || (config.publicMode ? 'anonymous' : null);
       if (!userId) {
         return {
@@ -903,6 +943,9 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         }
         if (filename && !isPdfFileName(filename)) {
           return toolError(`Documents must be PDFs: filename "${filename}" does not end in .pdf.`);
+        }
+        if (batchId) {
+          return toolError('Batches group images and videos; PDF documents cannot be added to a batch. Remove batchId and try again.');
         }
         if ((mode && mode !== 'upload') || quality !== undefined || transcode) {
           return toolError('The image options (mode, quality) and video option (transcode) do not apply to documents; PDFs are stored exactly as uploaded. Remove them and try again.');
@@ -950,6 +993,9 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         };
       }
 
+      const batch = await resolveBatch(batchId);
+      if ('error' in batch) return batch.error;
+
       const fileExtMime = filename ? mimeFromFileName(filename) : undefined;
       const isVideo =
         mediaType === 'video' ||
@@ -963,6 +1009,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         quality,
         mediaType: isVideo ? 'video' : 'image',
         transcode,
+        batchId: batch.id ?? undefined,
         expiresInSeconds: (expiresInMinutes || 15) * 60,
       });
 
@@ -974,6 +1021,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         uploadUrl,
         ticketId,
         mediaType: isVideo ? 'video' : 'image',
+        batchId: batch.id,
         expiresAt: expiresAt.toISOString(),
         curlCommand,
         instructions:
@@ -1125,6 +1173,176 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
       annotations: { readOnlyHint: false, destructiveHint: true },
     },
     async ({ id }): Promise<CallToolResult> => deleteDocumentResult(id)
+  );
+
+  // 8. Tool: create_upload_batch
+  server.registerTool(
+    'create_upload_batch',
+    {
+      title: 'Create Upload Batch',
+      description:
+        'Starts a group of uploads that share one batch id. Pass the files you are about to upload: you get one signed curl command per file, and every file uploaded with them is linked to the batch. ' +
+        'Afterwards, get_upload_batch (or the batch pageUrl) returns all of them together, so another agent or person can pick up the whole set from the batch id alone. ' +
+        'You can also pass the batchId to upload_image, upload_video or request_upload_url to add more files later.',
+      inputSchema: z.object({
+        label: z.string().max(200).optional().describe('Optional human-readable name for the group, e.g. "Homepage hero options".'),
+        files: z
+          .array(
+            z.object({
+              filename: z.string().describe('Local filename or path of the file to upload (e.g. "shot-1.png").'),
+              altName: z.string().optional().describe('Optional alt text / title for this file.'),
+            })
+          )
+          .max(MAX_BATCH_FILES)
+          .optional()
+          .describe(`Files to prepare upload commands for (max ${MAX_BATCH_FILES}). Omit to create an empty batch.`),
+        mode: z.enum(uploadModes).optional().default('upload').describe('Image processing mode applied to every image in the batch.'),
+        quality: z.number().int().min(1).max(100).optional().describe('Optional compression quality from 1 to 100.'),
+        transcode: z.boolean().optional().default(false).describe('For videos: transcode to web-optimized H.264 MP4.'),
+        expiresInMinutes: z.number().int().min(1).max(60).optional().default(30).describe('How long the upload commands stay valid (default 30).'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async ({ label, files = [], mode, quality, transcode = false, expiresInMinutes = 30 }): Promise<CallToolResult> => {
+      const userId = callerUser?.id || (config.publicMode ? 'anonymous' : null);
+      if (!userId) {
+        return { isError: true, content: [{ type: 'text', text: 'Authentication required: you must be authenticated to create an upload batch.' }] };
+      }
+      const pdf = files.find((f) => isPdfFileName(f.filename));
+      if (pdf) {
+        return { isError: true, content: [{ type: 'text', text: `"${pdf.filename}" is a PDF. Batches hold images and videos; upload PDFs with request_upload_url (mediaType "document").` }] };
+      }
+
+      const batch = createBatch(batchCaller, label);
+      const urls = buildBatchUrls(batch.id);
+      const base = config.publicBaseUrl.replace(/\/$/, '');
+
+      const uploads = files.map((file) => {
+        const extMime = mimeFromFileName(file.filename);
+        const isVideo = extMime ? isVideoMime(extMime) : false;
+        const { ticket, ticketId, expiresAt } = createUploadTicket({
+          userId,
+          filename: file.filename.split('/').pop(),
+          altName: file.altName,
+          mode: mode as UploadMode,
+          quality,
+          mediaType: isVideo ? 'video' : 'image',
+          transcode,
+          batchId: batch.id,
+          expiresInSeconds: expiresInMinutes * 60,
+        });
+        const uploadUrl = `${base}/api/upload/direct?ticket=${ticket}`;
+        return {
+          filename: file.filename,
+          mediaType: isVideo ? 'video' : 'image',
+          ticketId,
+          uploadUrl,
+          expiresAt: expiresAt.toISOString(),
+          curlCommand: `curl -s -X POST -F "file=@${file.filename}" "${uploadUrl}"`,
+        };
+      });
+
+      const script = uploads.map((u) => u.curlCommand).join('\n');
+      const text =
+        `Upload batch created.\n\n` +
+        `- **Batch ID**: \`${batch.id}\`${batch.label ? ` (${batch.label})` : ''}\n` +
+        `- **Batch page**: ${urls.pageUrl}\n` +
+        `- **Batch JSON**: ${urls.apiUrl}\n` +
+        (uploads.length > 0
+          ? `\n**Run these commands in your shell** (valid ${expiresInMinutes} min; each prints JSON for its file):\n\`\`\`bash\n${script}\n\`\`\`\n\nThen call get_upload_batch with the batch id to get every URL at once.`
+          : `\nPass \`batchId: "${batch.id}"\` to upload_image, upload_video or request_upload_url to add files.`);
+
+      return {
+        content: [{ type: 'text', text }],
+        structuredContent: { batchId: batch.id, label: batch.label, ...urls, uploads },
+      };
+    }
+  );
+
+  // 9. Tool: get_upload_batch
+  server.registerTool(
+    'get_upload_batch',
+    {
+      title: 'Get Upload Batch',
+      description:
+        'Returns every image and video uploaded together under one batch id: URLs, page links, markdown, dimensions. Accepts the batch id ("bat_...") or the batch page URL (".../b/bat_..."). ' +
+        'Set includeImageData to also receive each image (thumbnail) as an image block to look at.',
+      inputSchema: z.object({
+        batchId: z.string().describe('Batch id ("bat_...") or the batch page URL.'),
+        includeImageData: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe('If true, attaches a thumbnail of every image (and video poster) for multimodal inspection.'),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ batchId, includeImageData = false }): Promise<CallToolResult> => {
+      const id = batchId.match(/bat_[A-Za-z0-9_-]+/)?.[0] ?? batchId.trim();
+      const found = await getBatchWithImages(id);
+      if (!found) {
+        return { isError: true, content: [{ type: 'text', text: `Upload batch not found: ${batchId}` }] };
+      }
+      const serialized = serializeBatch(found.batch, found.items);
+      const lines = serialized.items
+        .map(
+          (item, index) =>
+            `${index + 1}. **\`${item.id}\`** ${item.altName ? `${item.altName} ` : ''}(${item.mediaType}, ${item.width || '?'}x${item.height || '?'})\n   - URL: ${item.rawUrl}\n   - Page: ${item.pageUrl}`
+        )
+        .join('\n');
+
+      const content: CallToolResult['content'] = [
+        {
+          type: 'text',
+          text:
+            `### Upload batch \`${serialized.id}\`${serialized.label ? `: ${serialized.label}` : ''}\n\n` +
+            `${serialized.count} asset(s), created ${new Date(serialized.createdAt).toISOString()}. Page: ${serialized.pageUrl}\n\n` +
+            (lines || '_No assets uploaded to this batch yet._'),
+        },
+      ];
+
+      if (includeImageData) {
+        for (const image of found.items) {
+          const preview =
+            image.variants.find((v) => v.variant === (image.mediaType === 'video' ? 'poster' : 'thumbnail')) ?? null;
+          const key = preview?.storageKey ?? (image.mediaType === 'video' ? null : image.filename);
+          if (!key) continue;
+          try {
+            const { body, mimeType } = await storage.get(key);
+            const buf = await readBodyToBuffer(body);
+            content.push({ type: 'image', data: buf.toString('base64'), mimeType: mimeType || preview?.mimeType || image.mimeType });
+          } catch (err) {
+            console.error('Failed to read batch image data for MCP tool:', err);
+          }
+        }
+      }
+
+      return { content, structuredContent: serialized };
+    }
+  );
+
+  // 10. Tool: list_upload_batches
+  server.registerTool(
+    'list_upload_batches',
+    {
+      title: 'List Upload Batches',
+      description: 'Lists your upload batches (groups of files uploaded together), newest first, with their asset counts. Call get_upload_batch for the files in one.',
+      inputSchema: z.object({
+        limit: z.number().int().min(1).max(100).optional().default(20),
+        offset: z.number().int().min(0).optional().default(0),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ limit = 20, offset = 0 }): Promise<CallToolResult> => {
+      const batches = await listBatchesForCaller(batchCaller, { limit, offset });
+      const lines = batches
+        .map((b) => `- **\`${b.id}\`**${b.label ? ` ${b.label}` : ''}: ${b.count} asset(s), ${new Date(b.createdAt).toISOString()} - ${b.pageUrl}`)
+        .join('\n');
+      return {
+        content: [{ type: 'text', text: batches.length > 0 ? `Found ${batches.length} batches:\n\n${lines}` : 'No upload batches found.' }],
+        structuredContent: { count: batches.length, limit, offset, batches },
+      };
+    }
   );
 
   // 7. MCP Resource: dropimg://images/{id}

@@ -4,6 +4,7 @@ import { Sun, Moon, LogIn, LogOut, Shield } from 'lucide-react';
 import { Uploader } from './components/Uploader';
 import { Gallery } from './components/Gallery';
 import { ImagePreview } from './components/ImagePreview';
+import { BatchView } from './components/BatchView';
 import { Login } from './components/Login';
 import { Admin } from './components/Admin';
 import { useSession, signOut } from './lib/auth-client';
@@ -112,6 +113,7 @@ function App() {
             <Route path="/" element={<Uploader />} />
             <Route path="/assets" element={<Gallery />} />
             <Route path="/i/:id" element={<ImagePreview />} />
+            <Route path="/b/:id" element={<BatchView />} />
             <Route path="/login" element={<Login />} />
             <Route path="/admin" element={<Admin />} />
           </Routes>

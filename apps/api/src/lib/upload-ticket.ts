@@ -12,6 +12,7 @@ export interface UploadTicketPayload {
   mediaType?: 'image' | 'video' | 'document';
   visibility?: 'private' | 'public';
   transcode?: boolean;
+  batchId?: string;
   exp: number; // Unix timestamp in ms
 }
 
@@ -54,6 +55,7 @@ export function createUploadTicket(params: {
   mediaType?: 'image' | 'video' | 'document';
   visibility?: 'private' | 'public';
   transcode?: boolean;
+  batchId?: string;
   expiresInSeconds?: number;
 }): { ticket: string; ticketId: string; expiresAt: Date } {
   const ticketId = `tkt_${crypto.randomBytes(16).toString('hex')}`;
@@ -71,6 +73,7 @@ export function createUploadTicket(params: {
     mediaType: params.mediaType,
     visibility: params.visibility,
     transcode: params.transcode,
+    batchId: params.batchId,
     exp,
   };
 

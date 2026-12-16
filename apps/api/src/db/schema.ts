@@ -72,6 +72,17 @@ export const images = sqliteTable('images', {
   source: text('source').notNull().default('upload'),
   userId: text('user_id')
     .references(() => user.id, { onDelete: 'set null' }),
+  // Optional group key shared by assets uploaded together (see upload_batches).
+  batchId: text('batch_id').references(() => uploadBatches.id, { onDelete: 'set null' }),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+});
+
+// A named group of uploads. Its id is the one key an agent or a person needs
+// to fetch every asset that was uploaded together.
+export const uploadBatches = sqliteTable('upload_batches', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+  label: text('label'),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 });
 
@@ -107,8 +118,16 @@ export const documents = sqliteTable('documents', {
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 });
 
-export const imagesRelations = relations(images, ({ many }) => ({
+export const imagesRelations = relations(images, ({ many, one }) => ({
   variants: many(imageVariants),
+  batch: one(uploadBatches, {
+    fields: [images.batchId],
+    references: [uploadBatches.id],
+  }),
+}));
+
+export const uploadBatchesRelations = relations(uploadBatches, ({ many }) => ({
+  images: many(images),
 }));
 
 export const imageVariantsRelations = relations(imageVariants, ({ one }) => ({
@@ -212,6 +231,7 @@ export const oauthConsentRelations = relations(oauthConsent, ({ one }) => ({
 export type Image = typeof images.$inferSelect;
 export type NewImage = typeof images.$inferSelect;
 export type Document = typeof documents.$inferSelect;
+export type UploadBatch = typeof uploadBatches.$inferSelect;
 export type ImageVariant = typeof imageVariants.$inferSelect;
 export type NewImageVariant = typeof imageVariants.$inferInsert;
 export type User = typeof user.$inferSelect;

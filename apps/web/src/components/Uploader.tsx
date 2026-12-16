@@ -108,6 +108,15 @@ type UploadSettings = {
 };
 
 import { NoSession } from './NoSession';
+import { BatchResult, type UploadBatch } from './BatchResult';
+
+type BulkItem = {
+  name: string;
+  status: 'pending' | 'uploading' | 'done' | 'error';
+  error?: string;
+};
+
+const BULK_CONCURRENCY = 3;
 
 export const Uploader: React.FC = () => {
   const { data: session, isPending: isSessionLoading } = useSession();
@@ -125,6 +134,8 @@ export const Uploader: React.FC = () => {
   const [videoTranscode, setVideoTranscode] = useState(false);
   const [chunkProgress, setChunkProgress] = useState<ChunkUploadTelemetry | null>(null);
   const [uploadPhase, setUploadPhase] = useState<string | null>(null);
+  const [bulkItems, setBulkItems] = useState<BulkItem[] | null>(null);
+  const [batchResult, setBatchResult] = useState<UploadBatch | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -174,7 +185,14 @@ export const Uploader: React.FC = () => {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    const droppedFile = e.dataTransfer.files[0];
+    const droppedFiles = Array.from(e.dataTransfer.files).filter(
+      (file) => isVideoFile(file) || file.type.startsWith('image/'),
+    );
+    if (droppedFiles.length > 1) {
+      void uploadMany(droppedFiles);
+      return;
+    }
+    const droppedFile = droppedFiles[0];
     if (!droppedFile) return;
     if (isVideoFile(droppedFile)) {
       setMode('video');
@@ -188,20 +206,28 @@ export const Uploader: React.FC = () => {
 
   const handlePaste = (e: React.ClipboardEvent) => {
     const items = e.clipboardData.items;
+    const pastedFiles: File[] = [];
     for (let i = 0; i < items.length; i++) {
       if (items[i].type.includes('image')) {
         const pastedFile = items[i].getAsFile();
         if (pastedFile) {
-          uploadFile(pastedFile);
+          pastedFiles.push(pastedFile);
         }
       }
+    }
+    if (pastedFiles.length > 1) {
+      void uploadMany(pastedFiles);
+    } else if (pastedFiles[0]) {
+      uploadFile(pastedFiles[0]);
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
-    if (selectedFile) {
-      uploadFile(selectedFile);
+    const selectedFiles = Array.from(e.target.files ?? []);
+    if (selectedFiles.length > 1) {
+      void uploadMany(selectedFiles);
+    } else if (selectedFiles[0]) {
+      uploadFile(selectedFiles[0]);
     }
     e.target.value = '';
   };
@@ -251,6 +277,102 @@ export const Uploader: React.FC = () => {
       setError(uploadError instanceof Error ? uploadError.message : 'Upload failed. Please try again.');
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  // Bulk upload: every file goes into one batch, so the group shares a single id and link.
+  const uploadMany = async (files: File[]) => {
+    setError(null);
+    setIsUploading(true);
+    setUploadPhase(`Uploading ${files.length} files…`);
+    const items: BulkItem[] = files.map((file) => ({ name: file.name || 'pasted image', status: 'pending' }));
+    setBulkItems([...items]);
+    const update = (index: number, patch: Partial<BulkItem>) => {
+      items[index] = { ...items[index], ...patch };
+      setBulkItems([...items]);
+    };
+
+    try {
+      const batchResponse = await fetch('/api/batches', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label: altName.trim() || null }),
+        credentials: 'include',
+      });
+      if (!batchResponse.ok) {
+        throw new Error('Could not start the batch upload.');
+      }
+      const { id: batchId } = (await batchResponse.json()) as { id: string };
+
+      const uploadOne = async (file: File, index: number) => {
+        update(index, { status: 'uploading' });
+        try {
+          if (isVideoFile(file)) {
+            if (!uploadSettings?.videoUploadsEnabled) {
+              throw new Error('Video uploads are disabled on this server.');
+            }
+            const video = (await uploadVideoChunked(
+              file,
+              uploadSettings.chunkedApiBase,
+              { transcode: videoTranscode && uploadSettings.videoTranscodeEnabled },
+              {},
+            )) as unknown as { id: string };
+            await fetch(`/api/batches/${batchId}/items`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ imageIds: [video.id] }),
+              credentials: 'include',
+            });
+          } else {
+            const fileMode: UploadMode = mode === 'video' ? 'upload' : mode;
+            const validationError = validateFileForMode(file, fileMode);
+            if (validationError) {
+              throw new Error(validationError);
+            }
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('mode', fileMode);
+            formData.append('batchId', batchId);
+            if (currentQuality !== undefined) {
+              formData.append('quality', String(currentQuality));
+            }
+            const response = await fetch('/api/upload', { method: 'POST', body: formData, credentials: 'include' });
+            if (!response.ok) {
+              const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+              throw new Error(payload?.error || 'Upload failed');
+            }
+          }
+          update(index, { status: 'done' });
+        } catch (uploadError) {
+          update(index, { status: 'error', error: uploadError instanceof Error ? uploadError.message : 'Upload failed' });
+        }
+      };
+
+      let next = 0;
+      const worker = async () => {
+        while (next < files.length) {
+          const index = next++;
+          await uploadOne(files[index], index);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(BULK_CONCURRENCY, files.length) }, worker));
+
+      const failed = items.filter((item) => item.status === 'error');
+      if (failed.length === files.length) {
+        setError(`All ${files.length} uploads failed: ${failed[0]?.error ?? 'unknown error'}`);
+        return;
+      }
+
+      const batch = (await (await fetch(`/api/batches/${batchId}`)).json()) as UploadBatch;
+      setBatchResult(batch);
+      if (failed.length > 0) {
+        setError(`${failed.length} of ${files.length} files failed: ${failed.map((f) => `${f.name} (${f.error})`).join(', ')}`);
+      }
+    } catch (bulkError) {
+      setError(bulkError instanceof Error ? bulkError.message : 'Bulk upload failed.');
+    } finally {
+      setIsUploading(false);
+      setUploadPhase(null);
     }
   };
 
@@ -341,6 +463,38 @@ export const Uploader: React.FC = () => {
     { id: 'tablet', label: 'Tablet URL', value: result?.variants.tablet?.url || '' },
     { id: 'social', label: 'Social URL', value: result?.variants.social?.url || '' },
   ].filter((option) => option.value);
+
+  if (batchResult) {
+    return (
+      <BatchResult
+        batch={batchResult}
+        footer={
+          <div className="flex flex-col gap-3">
+            {error && <div className="text-sm text-red-600 dark:text-red-400">{error}</div>}
+            <div className="flex gap-4 items-center">
+              <button
+                onClick={() => {
+                  setBatchResult(null);
+                  setBulkItems(null);
+                  setAltName('');
+                  setError(null);
+                }}
+                className="text-sm text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+              >
+                Upload more
+              </button>
+              <Link to={`/b/${batchResult.id}`} className="text-sm font-medium text-blue-600 hover:text-blue-700">
+                Open batch page
+              </Link>
+              <Link to="/assets" className="text-sm font-medium text-blue-600 hover:text-blue-700">
+                View all assets
+              </Link>
+            </div>
+          </div>
+        }
+      />
+    );
+  }
 
   if (result) {
     const base64Variant = result.variants.thumbnail ? 'thumbnail' : 'original';
@@ -546,7 +700,7 @@ export const Uploader: React.FC = () => {
             </div>
             <input
               type="text"
-              placeholder="Image Alt Name (optional)"
+              placeholder="Alt name, or batch label when uploading several files (optional)"
               value={altName}
               onChange={(e) => setAltName(e.target.value)}
               className="flex-1 bg-transparent border-none focus:ring-0 text-gray-900 dark:text-white placeholder-gray-400"
@@ -613,7 +767,8 @@ export const Uploader: React.FC = () => {
           ref={fileInputRef}
           type="file"
           className="hidden"
-          accept={activeMode.accept}
+          accept={mode === 'video' ? activeMode.accept : `${activeMode.accept}${uploadSettings?.videoUploadsEnabled ? ',video/*' : ''}`}
+          multiple
           onChange={handleFileChange}
         />
 
@@ -630,6 +785,26 @@ export const Uploader: React.FC = () => {
         <h2 className="text-xl font-semibold mb-2 text-gray-800 dark:text-gray-100">
           {isUploading ? uploadPhase || 'Uploading...' : activeMode.title}
         </h2>
+        {bulkItems && isUploading && (
+          <ul className="mb-4 w-full max-w-md space-y-1 text-left text-xs">
+            {bulkItems.map((item, index) => (
+              <li key={index} className="flex justify-between gap-3">
+                <span className="truncate text-gray-700 dark:text-gray-300">{item.name}</span>
+                <span
+                  className={
+                    item.status === 'done'
+                      ? 'text-green-600'
+                      : item.status === 'error'
+                        ? 'text-red-600'
+                        : 'text-gray-500 dark:text-gray-400'
+                  }
+                >
+                  {item.status === 'error' ? 'failed' : item.status}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
         {isUploading && chunkProgress && (
           <div className="mb-4 w-full max-w-md">
             <div className="h-2 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
@@ -646,7 +821,7 @@ export const Uploader: React.FC = () => {
         )}
         <p className="text-gray-500 dark:text-gray-400">{activeMode.description}</p>
         <p className="mt-2 text-xs text-gray-400 dark:text-gray-500">
-          Click to browse or paste from clipboard. {activeMode.helper}
+          Click to browse or paste from clipboard. Select or drop several files to upload them together as one batch with a shared link. {activeMode.helper}
         </p>
       </div>
 

@@ -5,7 +5,8 @@ import type { VideoVariantName } from '../services/video-processing.js';
 
 export type AssetVariantName = VariantName | VideoVariantName;
 
-type ImageWithVariants = Image & {
+type ImageWithVariants = Omit<Image, 'batchId'> & {
+  batchId?: string | null;
   variants?: ImageVariant[];
 };
 
@@ -65,6 +66,7 @@ export function serializeImageAsset(image: ImageWithVariants) {
 
   return {
     ...image,
+    batchId: image.batchId ?? null,
     mediaType: image.mediaType ?? 'image',
     durationMs: image.durationMs ?? null,
     transcoded: image.transcoded ?? false,
