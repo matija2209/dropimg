@@ -247,6 +247,7 @@ directUpload.on(['POST', 'PUT'], '/', async (c) => {
           deleteToken,
           userId: payload.userId || null,
           batchId: payload.batchId || null,
+          projectId: payload.projectId || null,
           source: 'mcp-direct',
           createdAt: new Date(),
         }).run();
@@ -290,6 +291,7 @@ directUpload.on(['POST', 'PUT'], '/', async (c) => {
       deleteToken,
       userId: payload.userId || null,
       batchId: payload.batchId || null,
+      projectId: payload.projectId || null,
       source: 'mcp-direct',
       createdAt: new Date(),
       variants: processed.variants.map((v) => ({
@@ -402,6 +404,7 @@ directUpload.on(['POST', 'PUT'], '/', async (c) => {
         deleteToken,
         userId: payload.userId || null,
         batchId: payload.batchId || null,
+        projectId: payload.projectId || null,
         source: 'mcp-direct',
         createdAt: new Date(),
       }).run();
@@ -445,6 +448,7 @@ directUpload.on(['POST', 'PUT'], '/', async (c) => {
     deleteToken,
     userId: payload.userId || null,
     batchId: payload.batchId || null,
+    projectId: payload.projectId || null,
     source: 'mcp-direct',
     createdAt: new Date(),
     variants: processed.variants.map((v) => ({

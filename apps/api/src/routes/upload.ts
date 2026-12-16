@@ -14,6 +14,7 @@ import {
 import { processVideo, VideoProcessingError } from '../services/video-processing.js';
 import type { auth } from '../lib/auth.js';
 import { BatchError, resolveBatchForUpload } from '../services/batches.js';
+import { ProjectError, resolveProjectForUpload } from '../services/projects.js';
 
 const upload = new Hono<{
   Variables: {
@@ -45,14 +46,18 @@ upload.post('/', async (c) => {
   }
 
   // Optional: group this upload with others under one batch key.
+  // Optional: file it under one of the caller's projects (a batch's project is inherited).
   let batchId: string | null;
+  let projectId: string | null;
   try {
-    batchId = await resolveBatchForUpload(body['batchId'], {
+    const caller = {
       id: user?.id ?? null,
       isAdmin: (user as { role?: string } | undefined)?.role === 'admin',
-    });
+    };
+    batchId = await resolveBatchForUpload(body['batchId'], caller);
+    projectId = await resolveProjectForUpload(body['projectId'], caller, batchId);
   } catch (error) {
-    if (error instanceof BatchError) {
+    if (error instanceof BatchError || error instanceof ProjectError) {
       return c.json({ error: error.message }, error.statusCode);
     }
     throw error;
@@ -116,6 +121,7 @@ upload.post('/', async (c) => {
           deleteToken,
           userId: user?.id || null,
           batchId,
+          projectId,
           source: 'upload',
           createdAt: new Date(),
         }).run();
@@ -159,6 +165,7 @@ upload.post('/', async (c) => {
         deleteToken,
         userId: user?.id || null,
         batchId,
+        projectId,
         source: 'upload',
         createdAt: new Date(),
         variants: processed.variants.map((variant) => ({
@@ -240,6 +247,7 @@ upload.post('/', async (c) => {
         deleteToken,
         userId: user?.id || null,
         batchId,
+        projectId,
         source: 'upload',
         createdAt: new Date(),
       }).run();
@@ -283,6 +291,7 @@ upload.post('/', async (c) => {
       deleteToken,
       userId: user?.id || null,
       batchId,
+      projectId,
       source: 'upload',
       createdAt: new Date(),
       variants: processed.variants.map((variant) => ({

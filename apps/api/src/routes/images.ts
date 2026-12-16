@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
 import { imageVariants, images } from '../db/schema.js';
-import { eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
+import { projectFilterClause } from '../services/projects.js';
 import { storage, config } from '../config.js';
 import { canSeeDeleteToken, serializeImageAsset, withoutDeleteToken } from '../lib/image-assets.js';
 import { authMiddleware } from '../lib/middleware.js';
@@ -179,12 +180,15 @@ imagesRoute.get('/:id/auto', async (c) => {
 imagesRoute.get('/', authMiddleware, async (c) => {
   const user = c.get('user');
   
+  // Optional ?projectId=prj_... (or "none" for assets outside any project)
+  const ownerClause = !user
+    ? isNull(images.userId)
+    : user.role === 'admin'
+      ? undefined
+      : eq(images.userId, user.id);
+
   const allImages = await db.query.images.findMany({
-    where: !user 
-      ? isNull(images.userId)
-      : user.role === 'admin' 
-        ? undefined 
-        : eq(images.userId, user.id),
+    where: and(ownerClause, projectFilterClause(c.req.query('projectId'))),
     orderBy: (images, { desc }) => [desc(images.createdAt)],
     with: {
       variants: true,

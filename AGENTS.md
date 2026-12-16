@@ -102,6 +102,13 @@ External AI agents authenticate via standard OAuth 2.0 discovery and authorizati
   - HTTP: `POST /api/batches`, `GET /api/batches` (yours), `GET /api/batches/:id` (public by unguessable id, no delete tokens), `POST /api/batches/:id/items` (attach owned assets), and `batchId` form field on `POST /api/upload`. Web UI: select/drop several files to upload them as one batch.
   - Code: `services/batches.ts`, `routes/batches.ts`, `images.batch_id` + `upload_batches` table (migration `0008`).
 
+- **Projects** (owner-defined collections inside one account, e.g. a client or a website):
+  - **`create_project`** `({ name })` returns a `projectId` (`prj_...`). **`list_projects`** (with asset counts), **`rename_project`**, **`delete_project`** (deletes the project only; its assets stay in the gallery without a project) and **`move_images_to_project`** `({ projectId, imageIds, remove? })` for uploads made earlier.
+  - `upload_image`, `upload_video`, `request_upload_url` and `create_upload_batch` accept an optional `projectId`; a batch created in a project passes it on to every upload added to it. `list_images` accepts `projectId` (or `"none"`). PDFs are not filed under projects yet.
+  - A project belongs to one account: other accounts get "not found", and the master/admin tokens (which are not an account) cannot create one. Admins can manage any project.
+  - HTTP: `POST /api/projects`, `GET /api/projects`, `PATCH /api/projects/:id`, `DELETE /api/projects/:id`, `POST` and `DELETE /api/projects/:id/items` (`{ imageIds }`), `projectId` form field on `POST /api/upload`, and `?projectId=prj_...|none` on `GET /api/images`. Web UI: a project picker on the uploader (remembered per browser) and a project filter with rename/delete in the gallery.
+  - Code: `services/projects.ts`, `routes/projects.ts`, `images.project_id` + `upload_batches.project_id` + `projects` table (migration `0009`). Guest/shared access to a project is not built; it needs a membership table.
+
 ### Resources & Prompts
 - **Resource `dropimg://images/{id}`**: Direct JSON metadata, variant links, and dimensions.
 - **Prompt `embed_image`**: Generates pre-formatted Markdown and responsive HTML `<picture>` or `<video>` snippets with custom alt text.

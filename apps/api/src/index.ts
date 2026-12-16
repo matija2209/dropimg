@@ -11,6 +11,7 @@ import serviceImageUpload from './routes/service-image-upload.js';
 import mcpRoute from './mcp/routes.js';
 import apiKeysRoute from './routes/api-keys.js';
 import batchesRoute from './routes/batches.js';
+import projectsRoute from './routes/projects.js';
 import llmsRoute from './routes/llms-txt.js';
 import documentsRoute from './routes/documents.js';
 import { serveRangedFile } from './lib/range-response.js';
@@ -114,6 +115,9 @@ app.route('/api/images', imagesRoute);
 
 // Upload batches: one key that groups assets uploaded together
 app.route('/api/batches', batchesRoute);
+
+// Projects: owner-defined collections of one account's assets
+app.route('/api/projects', projectsRoute);
 
 // Ticket-based direct upload for MCP sandbox / container environments
 app.route('/api/upload/direct', directUpload);

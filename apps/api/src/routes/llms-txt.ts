@@ -30,6 +30,7 @@ export function generateLlmsTxt(baseUrl: string): string {
   - \`list_documents\` / \`delete_document\`: List and delete your private PDF documents.
   - \`get_image\`: Inspect metadata, direct URLs, variants, and optional base64 image/poster data for multimodal LLMs.
   - \`list_images\`: Scoped private gallery listing.
+  - \`create_project\` / \`list_projects\` / \`rename_project\` / \`delete_project\` / \`move_images_to_project\`: Group your uploads into named projects; pass \`projectId\` to upload tools and \`list_images\`.
   - \`delete_image\`: Removes asset and variants.
 
 ## REST API Cheatsheet

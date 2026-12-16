@@ -74,6 +74,18 @@ export const images = sqliteTable('images', {
     .references(() => user.id, { onDelete: 'set null' }),
   // Optional group key shared by assets uploaded together (see upload_batches).
   batchId: text('batch_id').references(() => uploadBatches.id, { onDelete: 'set null' }),
+  // Optional owner-defined project. Deleting a project never deletes its assets.
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+});
+
+// A named collection of one account's assets (e.g. a client or a site).
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  userId: text('user_id')
+    .notNull()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 });
 
@@ -83,6 +95,7 @@ export const uploadBatches = sqliteTable('upload_batches', {
   id: text('id').primaryKey(),
   userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
   label: text('label'),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 });
 
@@ -124,6 +137,14 @@ export const imagesRelations = relations(images, ({ many, one }) => ({
     fields: [images.batchId],
     references: [uploadBatches.id],
   }),
+  project: one(projects, {
+    fields: [images.projectId],
+    references: [projects.id],
+  }),
+}));
+
+export const projectsRelations = relations(projects, ({ many }) => ({
+  images: many(images),
 }));
 
 export const uploadBatchesRelations = relations(uploadBatches, ({ many }) => ({
@@ -231,6 +252,7 @@ export const oauthConsentRelations = relations(oauthConsent, ({ one }) => ({
 export type Image = typeof images.$inferSelect;
 export type NewImage = typeof images.$inferSelect;
 export type Document = typeof documents.$inferSelect;
+export type Project = typeof projects.$inferSelect;
 export type UploadBatch = typeof uploadBatches.$inferSelect;
 export type ImageVariant = typeof imageVariants.$inferSelect;
 export type NewImageVariant = typeof imageVariants.$inferInsert;

@@ -10,6 +10,7 @@ import {
   listBatchesForCaller,
   serializeBatch,
 } from '../services/batches.js';
+import { ProjectError, resolveProjectForUpload } from '../services/projects.js';
 
 const batchesRoute = new Hono<{
   Variables: {
@@ -21,12 +22,19 @@ const batchesRoute = new Hono<{
 // Create an empty batch; pass its id as `batchId` on each upload.
 batchesRoute.post('/', authMiddleware, async (c) => {
   const user = c.get('user') as { id?: string; role?: string } | undefined;
-  const body = (await c.req.json().catch(() => ({}))) as { label?: unknown };
-  const batch = createBatch(
-    { id: user?.id ?? null, isAdmin: user?.role === 'admin' },
-    typeof body.label === 'string' ? body.label : null
-  );
-  return c.json({ ...batch, count: 0, ...buildBatchUrls(batch.id) }, 201);
+  const body = (await c.req.json().catch(() => ({}))) as { label?: unknown; projectId?: unknown };
+  const caller = { id: user?.id ?? null, isAdmin: user?.role === 'admin' };
+  try {
+    // Optional: every upload in the batch lands in this project.
+    const projectId = await resolveProjectForUpload(body.projectId, caller);
+    const batch = createBatch(caller, typeof body.label === 'string' ? body.label : null, projectId);
+    return c.json({ ...batch, count: 0, ...buildBatchUrls(batch.id) }, 201);
+  } catch (error) {
+    if (error instanceof ProjectError) {
+      return c.json({ error: error.message }, error.statusCode);
+    }
+    throw error;
+  }
 });
 
 // The caller's batches, newest first.

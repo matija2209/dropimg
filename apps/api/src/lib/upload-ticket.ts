@@ -13,6 +13,7 @@ export interface UploadTicketPayload {
   visibility?: 'private' | 'public';
   transcode?: boolean;
   batchId?: string;
+  projectId?: string;
   exp: number; // Unix timestamp in ms
 }
 
@@ -56,6 +57,7 @@ export function createUploadTicket(params: {
   visibility?: 'private' | 'public';
   transcode?: boolean;
   batchId?: string;
+  projectId?: string;
   expiresInSeconds?: number;
 }): { ticket: string; ticketId: string; expiresAt: Date } {
   const ticketId = `tkt_${crypto.randomBytes(16).toString('hex')}`;
@@ -74,6 +76,7 @@ export function createUploadTicket(params: {
     visibility: params.visibility,
     transcode: params.transcode,
     batchId: params.batchId,
+    projectId: params.projectId,
     exp,
   };
 

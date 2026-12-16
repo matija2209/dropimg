@@ -7,6 +7,8 @@ import {
 } from '../lib/uploads/chunked-uploader';
 import { Link } from 'react-router-dom';
 import { useSession } from '../lib/auth-client';
+import { addToProject, loadStoredProjectId, storeProjectId } from '../lib/projects';
+import { ProjectPicker } from './ProjectPicker';
 import {
   formatDimensions,
   formatMimeLabel,
@@ -126,6 +128,7 @@ export const Uploader: React.FC = () => {
   const [copied, setCopied] = useState<string | null>(null);
   const [copying, setCopying] = useState<string | null>(null);
   const [altName, setAltName] = useState('');
+  const [projectId, setProjectId] = useState<string>(loadStoredProjectId);
   const [mode, setMode] = useState<UploadMode>('upload');
   const [compressQuality, setCompressQuality] = useState(82);
   const [pngToJpgQuality, setPngToJpgQuality] = useState(90);
@@ -253,6 +256,9 @@ export const Uploader: React.FC = () => {
     formData.append('file', fileToUpload);
     formData.append('altName', altName);
     formData.append('mode', activeUploadMode);
+    if (projectId) {
+      formData.append('projectId', projectId);
+    }
 
     if (currentQuality !== undefined) {
       formData.append('quality', String(currentQuality));
@@ -296,7 +302,7 @@ export const Uploader: React.FC = () => {
       const batchResponse = await fetch('/api/batches', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ label: altName.trim() || null }),
+        body: JSON.stringify({ label: altName.trim() || null, projectId: projectId || undefined }),
         credentials: 'include',
       });
       if (!batchResponse.ok) {
@@ -414,6 +420,15 @@ export const Uploader: React.FC = () => {
         abortRef.current.signal,
       )) as unknown as UploadResponse;
 
+      if (projectId) {
+        try {
+          await addToProject(projectId, [data.id]);
+        } catch (projectError) {
+          setError(
+            `Uploaded, but it could not be filed under the project: ${projectError instanceof Error ? projectError.message : 'unknown error'}`,
+          );
+        }
+      }
       setResult(data);
     } catch (uploadError) {
       console.error('Error uploading video:', uploadError);
@@ -706,6 +721,17 @@ export const Uploader: React.FC = () => {
               className="flex-1 bg-transparent border-none focus:ring-0 text-gray-900 dark:text-white placeholder-gray-400"
             />
           </div>
+
+          {session && (
+            <ProjectPicker
+              value={projectId}
+              onChange={(next) => {
+                setProjectId(next);
+                storeProjectId(next);
+              }}
+              disabled={isUploading}
+            />
+          )}
 
           {mode === 'video' && uploadSettings?.videoTranscodeEnabled && (
             <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 md:min-w-72">

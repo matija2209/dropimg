@@ -64,6 +64,13 @@
       "when": 1790400000000,
       "tag": "0008_upload_batches",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1790500000000,
+      "tag": "0009_projects",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, Calendar, HardDrive, Copy, Check, Lock } from 'lucide-react';
+import { ExternalLink, Calendar, HardDrive, Copy, Check, Lock, Pencil, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
   formatDimensions,
@@ -11,6 +11,7 @@ import {
   type ImageAsset,
 } from '../lib/images';
 import { useSession } from '../lib/auth-client';
+import { deleteProject, renameProject, useProjects } from '../lib/projects';
 
 import { NoSession } from './NoSession';
 
@@ -20,6 +21,11 @@ export const Gallery: React.FC = () => {
   const { data: session, isPending: isSessionLoading } = useSession();
   const [images, setImages] = useState<ImageAsset[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // '' = every asset, 'none' = assets outside any project, otherwise a project id.
+  const [projectFilter, setProjectFilter] = useState('');
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const { projects, reload: reloadProjects } = useProjects(Boolean(session));
+  const selectedProject = projects.find((project) => project.id === projectFilter);
 
   useEffect(() => {
     if (!session && !PUBLIC_MODE) return;
@@ -28,7 +34,8 @@ export const Gallery: React.FC = () => {
 
     void (async () => {
       try {
-        const response = await fetch('/api/images');
+        const query = projectFilter ? `?projectId=${encodeURIComponent(projectFilter)}` : '';
+        const response = await fetch(`/api/images${query}`);
         if (!response.ok) throw new Error('Failed to fetch images');
         const data = await response.json();
 
@@ -43,7 +50,33 @@ export const Gallery: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [session]);
+  }, [session, projectFilter]);
+
+  const handleRename = async () => {
+    if (!selectedProject) return;
+    const name = window.prompt('Rename project', selectedProject.name);
+    if (!name?.trim() || name.trim() === selectedProject.name) return;
+    try {
+      setProjectError(null);
+      await renameProject(selectedProject.id, name.trim());
+      await reloadProjects();
+    } catch (error) {
+      setProjectError(error instanceof Error ? error.message : 'Could not rename the project.');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!selectedProject) return;
+    if (!window.confirm(`Delete the project "${selectedProject.name}"? Its assets are kept in your gallery.`)) return;
+    try {
+      setProjectError(null);
+      await deleteProject(selectedProject.id);
+      setProjectFilter('');
+      await reloadProjects();
+    } catch (error) {
+      setProjectError(error instanceof Error ? error.message : 'Could not delete the project.');
+    }
+  };
 
   const copyToClipboard = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
@@ -79,9 +112,54 @@ export const Gallery: React.FC = () => {
         </Link>
       </div>
 
+      {session && projects.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 mb-6">
+          <label className="text-sm text-gray-600 dark:text-gray-300" htmlFor="gallery-project">
+            Project
+          </label>
+          <select
+            id="gallery-project"
+            value={projectFilter}
+            onChange={(event) => setProjectFilter(event.target.value)}
+            className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm px-3 py-1.5"
+          >
+            <option value="">All assets</option>
+            <option value="none">No project</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name} ({project.count})
+              </option>
+            ))}
+          </select>
+          {selectedProject && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleRename()}
+                className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white"
+                title="Rename project"
+              >
+                <Pencil size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDelete()}
+                className="p-1.5 text-gray-500 hover:text-red-600"
+                title="Delete project (keeps its assets)"
+              >
+                <Trash2 size={16} />
+              </button>
+            </>
+          )}
+          {projectError && <span className="text-sm text-red-600">{projectError}</span>}
+        </div>
+      )}
+
       {images.length === 0 ? (
         <div className="text-center py-20 bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
-          <p className="text-gray-500 dark:text-gray-400">No images uploaded yet.</p>
+          <p className="text-gray-500 dark:text-gray-400">
+            {projectFilter ? 'Nothing in this view yet.' : 'No images uploaded yet.'}
+          </p>
           <Link to="/" className="mt-4 inline-block text-blue-600 hover:underline">
             Go to Uploader
           </Link>

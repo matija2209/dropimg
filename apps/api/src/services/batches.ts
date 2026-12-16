@@ -28,11 +28,12 @@ export function buildBatchUrls(batchId: string) {
   };
 }
 
-export function createBatch(caller: BatchCaller, label?: string | null): UploadBatch {
+export function createBatch(caller: BatchCaller, label?: string | null, projectId: string | null = null): UploadBatch {
   const batch: UploadBatch = {
     id: newBatchId(),
     userId: caller.id,
     label: label?.trim() ? label.trim().slice(0, 200) : null,
+    projectId,
     createdAt: new Date(),
   };
   db.insert(uploadBatches).values(batch).run();
@@ -161,6 +162,11 @@ export async function attachImagesToBatch(batchId: string, imageIds: string[], c
   if (allowed.length !== ids.length) {
     throw new BatchError('Some assets were not found or are not yours.', 404);
   }
-  db.update(images).set({ batchId: resolved }).where(inArray(images.id, ids)).run();
+  // A batch started in a project passes it on to the assets added later (e.g. chunked videos).
+  const batch = await db.query.uploadBatches.findFirst({ where: eq(uploadBatches.id, resolved) });
+  db.update(images)
+    .set(batch?.projectId ? { batchId: resolved, projectId: batch.projectId } : { batchId: resolved })
+    .where(inArray(images.id, ids))
+    .run();
   return ids;
 }

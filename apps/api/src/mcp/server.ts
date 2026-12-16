@@ -44,6 +44,19 @@ import {
   serializeBatch,
   type BatchCaller,
 } from '../services/batches.js';
+import {
+  addImagesToProject,
+  createProject,
+  deleteProject,
+  listProjectsForCaller,
+  projectFilterClause,
+  ProjectError,
+  removeImagesFromProject,
+  renameProject,
+  resolveProjectForUpload,
+  serializeProject,
+  type ProjectCaller,
+} from '../services/projects.js';
 import type { ResolvedMcpIdentity } from '../lib/mcp-auth.js';
 
 export async function readBodyToBuffer(body: unknown): Promise<Buffer> {
@@ -115,6 +128,40 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
     } catch (error) {
       if (error instanceof BatchError) {
         return { error: { isError: true, content: [{ type: 'text', text: error.message }] } };
+      }
+      throw error;
+    }
+  };
+
+  const projectCaller: ProjectCaller = { id: callerUser?.id ?? null, isAdmin };
+
+  const projectIdSchema = z
+    .string()
+    .optional()
+    .describe('Optional project id ("prj_...", from create_project or list_projects) to file this upload under. A batch\'s project is inherited.');
+
+  /** Resolves an optional projectId (inheriting the batch\'s project), or returns a tool error result. */
+  const resolveProject = async (
+    projectId: string | undefined,
+    batchId: string | null
+  ): Promise<{ id: string | null } | { error: CallToolResult }> => {
+    try {
+      return { id: await resolveProjectForUpload(projectId, projectCaller, batchId) };
+    } catch (error) {
+      if (error instanceof ProjectError) {
+        return { error: { isError: true, content: [{ type: 'text', text: error.message }] } };
+      }
+      throw error;
+    }
+  };
+
+  /** Runs a project operation and turns a ProjectError into a tool error result. */
+  const projectResult = async (run: () => Promise<CallToolResult> | CallToolResult): Promise<CallToolResult> => {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof ProjectError) {
+        return { isError: true, content: [{ type: 'text', text: error.message }] };
       }
       throw error;
     }
@@ -210,12 +257,15 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
           .optional()
           .describe('Optional compression quality from 1 to 100.'),
         batchId: batchIdSchema,
+        projectId: projectIdSchema,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ imageData, imageUrl, altName, mode, quality, batchId }): Promise<CallToolResult> => {
+    async ({ imageData, imageUrl, altName, mode, quality, batchId, projectId }): Promise<CallToolResult> => {
       const batch = await resolveBatch(batchId);
       if ('error' in batch) return batch.error;
+      const project = await resolveProject(projectId, batch.id);
+      if ('error' in project) return project.error;
       if (!imageData && !imageUrl) {
         return {
           isError: true,
@@ -341,6 +391,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
             deleteToken,
             userId: callerUser?.id || null,
             batchId: batch.id,
+            projectId: project.id,
             source: callerUser ? 'mcp-user' : 'mcp',
             createdAt: new Date(),
           }).run();
@@ -415,7 +466,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
               text: `Image successfully uploaded and hosted on DropImg!\n\n- **ID**: \`${id}\`\n- **Direct URL**: ${rawUrl}\n- **Page View**: ${pageUrl}\n- **Markdown**: \`${markdown}\`\n- **Dimensions**: ${processed.original.width}x${processed.original.height} (${processed.original.mimeType})\n- **Delete Token**: \`${deleteToken}\`${callerUser ? `\n- **Owner**: \`${callerUser.id}\` (Private Gallery)` : ''}`,
             },
           ],
-          structuredContent: { ...resultPayload, batchId: batch.id },
+          structuredContent: { ...resultPayload, batchId: batch.id, projectId: project.id },
         };
       } catch (error) {
         const msg = error instanceof ImageProcessingError ? error.message : (error as Error).message;
@@ -458,12 +509,15 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
           .default(false)
           .describe('Optional transcode to web-optimized H.264 MP4 with faststart streaming.'),
         batchId: batchIdSchema,
+        projectId: projectIdSchema,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ videoData, videoUrl, filename, altName, transcode = false, batchId }): Promise<CallToolResult> => {
+    async ({ videoData, videoUrl, filename, altName, transcode = false, batchId, projectId }): Promise<CallToolResult> => {
       const batch = await resolveBatch(batchId);
       if ('error' in batch) return batch.error;
+      const project = await resolveProject(projectId, batch.id);
+      if ('error' in project) return project.error;
       if (!config.videoUploadsEnabled) {
         return {
           isError: true,
@@ -555,6 +609,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
             deleteToken,
             userId: callerUser?.id || null,
             batchId: batch.id,
+            projectId: project.id,
             source: 'mcp',
             createdAt: new Date(),
           }).run();
@@ -646,7 +701,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
                 `- **Delete Token**: \`${deleteToken}\`${callerUser ? `\n- **Owner**: \`${callerUser.id}\` (Private Gallery)` : ''}`,
             },
           ],
-          structuredContent: { ...resultPayload, batchId: batch.id },
+          structuredContent: { ...resultPayload, batchId: batch.id, projectId: project.id },
         };
       } catch (error) {
         const msg = error instanceof VideoProcessingError ? error.message : (error as Error).message;
@@ -726,6 +781,10 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
       inputSchema: z.object({
         limit: z.number().int().min(1).max(100).optional().default(20).describe('Maximum number of images to return.'),
         offset: z.number().int().min(0).optional().default(0).describe('Pagination offset.'),
+        projectId: z
+          .string()
+          .optional()
+          .describe('Optional project id to list only that project\'s assets, or "none" for assets outside any project.'),
         mediaType: z
           .enum(['image', 'video', 'document'])
           .optional()
@@ -733,7 +792,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ limit = 20, offset = 0, mediaType }): Promise<CallToolResult> => {
+    async ({ limit = 20, offset = 0, mediaType, projectId }): Promise<CallToolResult> => {
       if (mediaType === 'document') {
         return listDocumentsResult(limit, offset);
       }
@@ -747,7 +806,11 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         : callerUser
           ? eq(images.userId, callerUser.id)
           : isNull(images.userId);
-      const whereClause = mediaType ? and(ownerClause, eq(images.mediaType, mediaType)) : ownerClause;
+      const whereClause = and(
+        ownerClause,
+        mediaType ? eq(images.mediaType, mediaType) : undefined,
+        projectFilterClause(projectId)
+      );
 
       const rows = await db.query.images.findMany({
         where: whereClause,
@@ -769,6 +832,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
           height: img.height,
           createdAt: img.createdAt,
           userId: img.userId,
+          projectId: img.projectId,
           url: `${config.cdnUrl}/raw/${img.filename}`,
           pageUrl: `${config.appUrl}/i/${img.id}`,
           thumbnailUrl: serialized.variants?.thumbnail?.url,
@@ -918,10 +982,11 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
           .default(15)
           .describe('Ticket expiration duration in minutes (default 15).'),
         batchId: batchIdSchema,
+        projectId: projectIdSchema,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ filename, altName, mediaType, visibility, mode, quality, transcode = false, expiresInMinutes, batchId }): Promise<CallToolResult> => {
+    async ({ filename, altName, mediaType, visibility, mode, quality, transcode = false, expiresInMinutes, batchId, projectId }): Promise<CallToolResult> => {
       const userId = callerUser?.id || (config.publicMode ? 'anonymous' : null);
       if (!userId) {
         return {
@@ -1000,6 +1065,8 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
 
       const batch = await resolveBatch(batchId);
       if ('error' in batch) return batch.error;
+      const project = await resolveProject(projectId, batch.id);
+      if ('error' in project) return project.error;
 
       const fileExtMime = filename ? mimeFromFileName(filename) : undefined;
       const isVideo =
@@ -1015,6 +1082,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         mediaType: isVideo ? 'video' : 'image',
         transcode,
         batchId: batch.id ?? undefined,
+        projectId: project.id ?? undefined,
         expiresInSeconds: (expiresInMinutes || 15) * 60,
       });
 
@@ -1027,6 +1095,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         ticketId,
         mediaType: isVideo ? 'video' : 'image',
         batchId: batch.id,
+        projectId: project.id,
         expiresAt: expiresAt.toISOString(),
         curlCommand,
         instructions:
@@ -1180,6 +1249,109 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
     async ({ id }): Promise<CallToolResult> => deleteDocumentResult(id)
   );
 
+  // 7b. Project tools: owner-defined collections of one account's assets
+  server.registerTool(
+    'create_project',
+    {
+      title: 'Create Project',
+      description:
+        'Creates a project: a named collection inside your account (e.g. a client or a website). Pass its id as projectId to upload_image, upload_video, request_upload_url or create_upload_batch to file uploads under it, and to list_images to list only that project.',
+      inputSchema: z.object({
+        name: z.string().min(1).max(120).describe('Project name, e.g. "Acme website".'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async ({ name }): Promise<CallToolResult> =>
+      projectResult(() => {
+        const project = serializeProject(createProject(projectCaller, name), 0);
+        return {
+          content: [{ type: 'text', text: `Project created: **${project.name}** (\`${project.id}\`). Pass projectId: "${project.id}" when uploading.` }],
+          structuredContent: project,
+        };
+      })
+  );
+
+  server.registerTool(
+    'list_projects',
+    {
+      title: 'List Projects',
+      description: 'Lists your projects with how many assets each holds. Admins see every account\'s projects.',
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async (): Promise<CallToolResult> => {
+      const rows = await listProjectsForCaller(projectCaller);
+      const text = rows.length
+        ? rows.map((p) => `- **${p.name}** (\`${p.id}\`): ${p.count} asset${p.count === 1 ? '' : 's'}`).join('\n')
+        : 'No projects yet. Create one with create_project.';
+      return { content: [{ type: 'text', text }], structuredContent: { count: rows.length, projects: rows } };
+    }
+  );
+
+  server.registerTool(
+    'rename_project',
+    {
+      title: 'Rename Project',
+      description: 'Renames one of your projects.',
+      inputSchema: z.object({
+        projectId: z.string().describe('The project id ("prj_...").'),
+        name: z.string().min(1).max(120).describe('The new name.'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async ({ projectId, name }): Promise<CallToolResult> =>
+      projectResult(async () => {
+        const project = await renameProject(projectId, projectCaller, name);
+        return {
+          content: [{ type: 'text', text: `Project \`${project.id}\` is now named **${project.name}**.` }],
+          structuredContent: { id: project.id, name: project.name },
+        };
+      })
+  );
+
+  server.registerTool(
+    'delete_project',
+    {
+      title: 'Delete Project',
+      description: 'Deletes a project only. Its images and videos are NOT deleted: they stay in your gallery without a project.',
+      inputSchema: z.object({ projectId: z.string().describe('The project id ("prj_...").') }),
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    async ({ projectId }): Promise<CallToolResult> =>
+      projectResult(async () => {
+        await deleteProject(projectId, projectCaller);
+        return {
+          content: [{ type: 'text', text: `Project \`${projectId}\` deleted. Its assets are still in your gallery.` }],
+          structuredContent: { deleted: projectId },
+        };
+      })
+  );
+
+  server.registerTool(
+    'move_images_to_project',
+    {
+      title: 'Move Images To Project',
+      description:
+        'Files existing images/videos you own under a project, or takes them out of it (remove: true). Use this for uploads made before the project existed.',
+      inputSchema: z.object({
+        projectId: z.string().describe('The project id ("prj_...").'),
+        imageIds: z.array(z.string()).min(1).max(100).describe('Asset ids to move.'),
+        remove: z.boolean().optional().default(false).describe('Take the assets out of the project instead of adding them.'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false },
+    },
+    async ({ projectId, imageIds, remove = false }): Promise<CallToolResult> =>
+      projectResult(async () => {
+        const moved = remove
+          ? await removeImagesFromProject(projectId, imageIds, projectCaller)
+          : await addImagesToProject(projectId, imageIds, projectCaller);
+        return {
+          content: [{ type: 'text', text: `${remove ? 'Removed' : 'Added'} ${moved.length} asset(s) ${remove ? 'from' : 'to'} project \`${projectId}\`.` }],
+          structuredContent: { projectId, [remove ? 'removed' : 'added']: moved },
+        };
+      })
+  );
+
   // 8. Tool: create_upload_batch
   server.registerTool(
     'create_upload_batch',
@@ -1191,6 +1363,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         'You can also pass the batchId to upload_image, upload_video or request_upload_url to add more files later.',
       inputSchema: z.object({
         label: z.string().max(200).optional().describe('Optional human-readable name for the group, e.g. "Homepage hero options".'),
+        projectId: projectIdSchema,
         files: z
           .array(
             z.object({
@@ -1208,7 +1381,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
       }),
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
-    async ({ label, files = [], mode, quality, transcode = false, expiresInMinutes = 30 }): Promise<CallToolResult> => {
+    async ({ label, projectId, files = [], mode, quality, transcode = false, expiresInMinutes = 30 }): Promise<CallToolResult> => {
       const userId = callerUser?.id || (config.publicMode ? 'anonymous' : null);
       if (!userId) {
         return { isError: true, content: [{ type: 'text', text: 'Authentication required: you must be authenticated to create an upload batch.' }] };
@@ -1218,7 +1391,10 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         return { isError: true, content: [{ type: 'text', text: `"${pdf.filename}" is a PDF. Batches hold images and videos; upload PDFs with request_upload_url (mediaType "document").` }] };
       }
 
-      const batch = createBatch(batchCaller, label);
+      const project = await resolveProject(projectId, null);
+      if ('error' in project) return project.error;
+
+      const batch = createBatch(batchCaller, label, project.id);
       const urls = buildBatchUrls(batch.id);
       const base = config.publicBaseUrl.replace(/\/$/, '');
 
@@ -1234,6 +1410,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
           mediaType: isVideo ? 'video' : 'image',
           transcode,
           batchId: batch.id,
+          projectId: project.id ?? undefined,
           expiresInSeconds: expiresInMinutes * 60,
         });
         const uploadUrl = `${base}/api/upload/direct?ticket=${ticket}`;
@@ -1259,7 +1436,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
 
       return {
         content: [{ type: 'text', text }],
-        structuredContent: { batchId: batch.id, label: batch.label, ...urls, uploads },
+        structuredContent: { batchId: batch.id, projectId: project.id, label: batch.label, ...urls, uploads },
       };
     }
   );
