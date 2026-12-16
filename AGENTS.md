@@ -114,7 +114,7 @@ External AI agents authenticate via standard OAuth 2.0 discovery and authorizati
 
 Install the `@dropimg/cli` tarball in environments with Node.js 22+. From this repository, build it with `npm pack --workspace=@dropimg/cli` and install it with `npm install -g ./dropimg-cli-0.1.0.tgz`.
 
-Inject a personal key as `DROPIMG_API_KEY` in each uploading agent's environment. Run `dropimg upload ./image.png` or `dropimg upload https://example.com/image.png --json` and pass the resulting image URL to the receiving agent. It can run `dropimg download "$IMAGE_URL" -o ./image.png` without a key. An image ID or DropImg preview URL also works, with `--variant thumbnail` available for smaller downloads.
+Inject a personal key as `DROPIMG_API_KEY` in each uploading agent's environment. Run `dropimg upload ./image.png` or `dropimg upload https://example.com/image.png --json` and pass the resulting image URL to the receiving agent. It can run `dropimg download "$IMAGE_URL" -o ./image.png` without a key. An image ID or DropImg preview URL also works, with `--variant thumbnail` available for smaller downloads. To share several images, run `dropimg upload a.png b.png c.png [--label <text>]`: it creates an upload batch and prints each URL plus the batch ID and `/b/<id>` page. The receiver runs `dropimg download <bat_id or /b/ URL> -o ./dir [--variant thumbnail]` to fetch every item, also without a key.
 
 Use `DROPIMG_BASE_URL` for a self-hosted instance. See the [CLI guide](README.md#cli-for-sharing-images-between-agents) for key setup and limits.
 

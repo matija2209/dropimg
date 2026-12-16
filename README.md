@@ -115,6 +115,19 @@ dropimg upload https://example.com/photo.jpg --alt "Project photo" --json
 dropimg download "$IMAGE_ID" --variant thumbnail -o ./thumb.webp
 ```
 
+Pass several files or URLs to upload them as one batch, so another agent gets every image from a single link. The command prints each image URL, then the batch ID and batch page. `--label` names the batch, and `--json` prints the batch with every item from `GET /api/batches/:id`.
+
+```bash
+# Agent A uploads three screenshots as one batch.
+dropimg upload ./a.png ./b.png ./c.png --label "Checkout screenshots"
+
+# Agent B saves every image in the batch, by batch ID or batch page URL, into a directory.
+dropimg download "$BATCH_ID" -o ./screenshots
+dropimg download https://img.buildwithmatija.com/b/bat_xxxxxxxxxxxx --variant thumbnail -o ./thumbs
+```
+
+Batch downloads need no API key. The directory is created if missing, files are named `<image id>.<ext>` (`<image id>-<variant>.<ext>` with `--variant`), items without the requested variant are skipped with a warning, and an existing file stops the download. If an upload in a batch fails, the command names the file and how many files the batch already holds.
+
 Images are uploaded to `https://img.buildwithmatija.com` by default. Set `DROPIMG_BASE_URL` to the origin of your DropImg instance for uploads and downloads by ID. PNG, JPEG, WebP, and GIF uploads default to a 20 MiB limit. Set `DROPIMG_MAX_UPLOAD_MB` to match a different server limit.
 
 Anyone with the image URL can download it without an API key. The download destination's parent directory must exist. If the destination file already exists, the command preserves it and reports an error.
