@@ -3,7 +3,7 @@ import { db } from '../db/client.js';
 import { imageVariants, images } from '../db/schema.js';
 import { eq, isNull } from 'drizzle-orm';
 import { storage, config } from '../config.js';
-import { serializeImageAsset } from '../lib/image-assets.js';
+import { canSeeDeleteToken, serializeImageAsset, withoutDeleteToken } from '../lib/image-assets.js';
 import { authMiddleware } from '../lib/middleware.js';
 import type { AssetVariantName } from '../lib/image-assets.js';
 import { serveRangedFile } from '../lib/range-response.js';
@@ -191,7 +191,12 @@ imagesRoute.get('/', authMiddleware, async (c) => {
     },
   });
 
-  return c.json(allImages.map((image) => serializeImageAsset(image)));
+  return c.json(
+    allImages.map((image) => {
+      const serialized = serializeImageAsset(image);
+      return canSeeDeleteToken(image, user as any) ? serialized : withoutDeleteToken(serialized);
+    })
+  );
 });
 
 // Get metadata
@@ -208,7 +213,8 @@ imagesRoute.get('/:id', async (c) => {
     return c.json({ error: 'Image not found' }, 404);
   }
 
-  return c.json(serializeImageAsset(image));
+  // Public metadata: never expose the delete token here (owners get it at upload time and in their gallery list).
+  return c.json(withoutDeleteToken(serializeImageAsset(image)));
 });
 
 // Delete image (Permission check: owner or admin)

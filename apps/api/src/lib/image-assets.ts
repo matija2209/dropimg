@@ -18,6 +18,25 @@ export function buildBase64Url(imageId: string, variant: AssetVariantName): stri
   return `${config.cdnUrl}/api/images/${imageId}/base64/${variant}`;
 }
 
+/**
+ * Removes the delete token, which lets anyone holding it delete the asset.
+ * Use for every response read by someone other than the owner or an admin.
+ */
+export function withoutDeleteToken<T extends { deleteToken?: unknown }>(asset: T): Omit<T, 'deleteToken'> {
+  const { deleteToken: _deleteToken, ...rest } = asset;
+  return rest;
+}
+
+/** True when the caller owns the asset or is an admin, so may see its delete token. */
+export function canSeeDeleteToken(
+  image: { userId: string | null },
+  caller: { id?: string | null; role?: string | null } | undefined | null,
+  isAdmin = false
+): boolean {
+  if (isAdmin || caller?.role === 'admin') return true;
+  return Boolean(caller?.id && image.userId && caller.id === image.userId);
+}
+
 export function serializeImageAsset(image: ImageWithVariants) {
   const isVideo = image.mediaType === 'video';
 

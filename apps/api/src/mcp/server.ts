@@ -7,7 +7,12 @@ import sharp from 'sharp';
 import { db } from '../db/client.js';
 import { images, imageVariants } from '../db/schema.js';
 import { config, storage } from '../config.js';
-import { serializeImageAsset, type AssetVariantName } from '../lib/image-assets.js';
+import {
+  canSeeDeleteToken,
+  serializeImageAsset,
+  withoutDeleteToken,
+  type AssetVariantName,
+} from '../lib/image-assets.js';
 import {
   createUploadTicket,
   getTicketResult,
@@ -708,7 +713,7 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         };
       }
 
-      return await handleGetImage(image, variant, includeImageData);
+      return await handleGetImage(image, variant, includeImageData, canSeeDeleteToken(image, callerUser, isAdmin));
     }
   );
 
@@ -1365,7 +1370,8 @@ export function buildDropImgServer(context?: McpServerContext | any): McpServer 
         throw new Error(`Image not found: ${id}`);
       }
 
-      const serialized = serializeImageAsset(image);
+      const full = serializeImageAsset(image);
+      const serialized = canSeeDeleteToken(image, callerUser, isAdmin) ? full : withoutDeleteToken(full);
       return {
         contents: [
           {
@@ -1442,7 +1448,8 @@ function documentResult(title: string, doc: SerializedDocument): CallToolResult 
 async function handleGetImage(
   image: any,
   variantName: string,
-  includeImageData: boolean
+  includeImageData: boolean,
+  includeDeleteToken = false
 ): Promise<CallToolResult> {
   const resolved = resolveVariantKey(image, variantName);
   if (!resolved) {
@@ -1452,7 +1459,8 @@ async function handleGetImage(
     };
   }
 
-  const serialized = serializeImageAsset(image);
+  const full = serializeImageAsset(image);
+  const serialized = includeDeleteToken ? full : withoutDeleteToken(full);
   const rawUrl = `${config.cdnUrl}/raw/${resolved.storageKey}`;
   const pageUrl = `${config.appUrl}/i/${image.id}`;
 
